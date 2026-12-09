@@ -311,6 +311,10 @@ public class MainActivity extends AppCompatActivity {
             for (int i = 0; i < accounts.size(); i++) {
                 JSONObject acc = accounts.get(i);
                 if (!Api.supportsCheckin(acc.optString("variant", "cn"))) continue;
+                // 已判死账号跳过：查询必然 401（有凭证还会触发一次必败刷新），
+                // 徽章已固定显示"需重新登录"，不查不改变任何 UI（风控红线：
+                // 不对服务端已拒绝的会话反复发无效请求）
+                if (acc.optBoolean("needs_relogin", false)) continue;
                 JSONObject status = Checkin.getCheckinStatus(this, acc);
                 // 按稳定 id 回写：期间账号列表变化也不会把状态写到别的账号上
                 String accountId = acc.optString("id", "");
@@ -412,6 +416,10 @@ public class MainActivity extends AppCompatActivity {
                 if (isDestroyed() || isFinishing()) return;
                 String msg = getString(R.string.first_open_checkin_summary, fOk, fAlready, fFail);
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                // 已有账号签到成功/已签：清除旧的「自动签到完成」失败通知，避免状态栏与实际状态不符
+                if (fOk + fAlready > 0) {
+                    CheckinWorker.clearResultNotification(this);
+                }
                 reloadAccounts();
                 refreshStatusesInBackground();
             });
@@ -512,6 +520,10 @@ public class MainActivity extends AppCompatActivity {
                 String msg = getString(R.string.checkin_all_summary, fOk, fAlready, fFail);
                 if (fFail > 0) msg += "\n" + getString(R.string.checkin_fail, fErr);
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                // 手动签到有成功/已签：同样清除旧的自动签到失败通知，保持状态栏与实际状态一致
+                if (fOk + fAlready > 0) {
+                    CheckinWorker.clearResultNotification(this);
+                }
                 reloadAccounts();
                 refreshStatusesInBackground();
             });
