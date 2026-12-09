@@ -64,7 +64,7 @@
     <string name="settings_auto_on">已开启每日自动签到</string>
     <string name="settings_auto_off">已关闭每日自动签到</string>
     <string name="settings_token_keep_alive_title">每日首次打开自动保活</string>
-    <string name="settings_token_keep_alive_sub">每天第一次打开 App 时自动换新一次登录凭证（token），同一天不重复，避免到点签到时凭证过期失效</string>
+    <string name="settings_token_keep_alive_sub">每天第一次打开 App 时自动换新一次登录凭证（token），无论剩余有效期多少，同一天不重复，避免到点签到时凭证过期失效</string>
     <string name="settings_token_keep_alive_on">已开启：每天首次打开 App 时自动保活</string>
     <string name="settings_token_keep_alive_off">已关闭自动 token 保活</string>
     <string name="settings_first_open_checkin_title">首次打开自动签到</string>
@@ -148,6 +148,7 @@
     <string name="notify_channel">自动签到</string>
     <string name="notify_auto_title">自动签到完成</string>
     <string name="notify_auto_summary">成功 %1$d · 已签 %2$d · 失败 %3$d</string>
+    <string name="notify_auto_fail_reason">失败原因：%1$s</string>
 
     <string name="token_expiry_fmt">token 有效期至 %1$s</string>
     <string name="token_need_relogin">需重新登录：%1$s</string>

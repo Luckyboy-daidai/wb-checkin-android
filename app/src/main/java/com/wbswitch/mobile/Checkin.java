@@ -45,34 +45,62 @@ public final class Checkin {
      *  覆盖刚落盘的新凭证。刷新本身低频，全局串行即可。 */
     private static final Object REFRESH_LOCK = new Object();
 
-    /** 刷新单账号 token；成功落盘，失败标记 needs_relogin（refresh.rs）。 */
+    /** 刷新单账号 token；成功落盘，失败标记 needs_relogin（refresh.rs）。
+     *  惰性语义：距过期大于 24h 直接跳过，不发请求。 */
     public static JSONObject refreshToken(Context ctx, JSONObject account) {
+        return refreshToken(ctx, account, false);
+    }
+
+    /**
+     * 刷新单账号 token；force=true 时跳过惰性门槛无条件发起刷新请求。
+     *
+     * 保活必须走 force：桌面版参考实现 run_keepalive_cycle（refresh.rs）是
+     * 无条件刷新全部带凭证账号——高频保活是为了让官方 refresh 会话每天都
+     * 活动一次，避免服务端清理闲置会话（实测闲置数天后刷新返回 12153
+     * invalid_grant，账号被迫重新登录）。若沿用惰性门槛，access token 有效期
+     * 长达数十天时保活将长期空转，恰好落入官方清理闲置会话的场景。
+     *
+     * @param force true=保活场景无条件刷新；false=签到等兜底场景保持惰性刷新
+     */
+    public static JSONObject refreshToken(Context ctx, JSONObject account, boolean force) {
         synchronized (REFRESH_LOCK) {
-            return refreshTokenLocked(ctx, account);
+            return refreshTokenLocked(ctx, account, force);
         }
     }
 
-    private static JSONObject refreshTokenLocked(Context ctx, JSONObject account) {
+    private static JSONObject refreshTokenLocked(Context ctx, JSONObject account, boolean force) {
         Context appCtx = ctx.getApplicationContext();
         // 采纳落盘的最新凭证：另一个线程可能刚刚刷新过（refreshedAt 更新），
-        // 此时调用方手里的对象已过期，直接用它即可，别再拿旧凭证去请求
+        // 此时调用方手里的对象已过期，直接用它即可，别再拿旧凭证去请求。
+        // 匹配范围含同 uid 条目：v1.5.2 及之前重复登录会为同一账号存两条记录，
+        // 各自持有不同轮次的 refresh_token——A 轮换后 B 拿旧凭证去刷必被服务端
+        // 拒绝（401/12153），账号被误标需重新登录。扩展到同 uid 互采后，
+        // 存量双条目也始终采用库中最新的凭证，不会互踩。
         String myId = account.optString("id", "");
-        if (!myId.isEmpty()) {
+        String myUid = account.optString("uid", "");
+        if (!myId.isEmpty() || !myUid.isEmpty()) {
+            Long myAt = Api.normTs(account.opt("refreshedAt"));
+            String myRt = account.optString("refresh_token", "");
+            JSONObject best = null;
+            long bestAt = 0;
             for (JSONObject latest : AccountStore.loadAccounts(appCtx)) {
-                if (!myId.equals(latest.optString("id", ""))) continue;
-                Long myAt = Api.normTs(account.opt("refreshedAt"));
+                boolean sameId = !myId.isEmpty() && myId.equals(latest.optString("id", ""));
+                boolean sameUid = !myUid.isEmpty() && myUid.equals(latest.optString("uid", ""));
+                if (!sameId && !sameUid) continue;
                 Long latestAt = Api.normTs(latest.opt("refreshedAt"));
                 String latestRt = latest.optString("refresh_token", "");
-                if (latestAt != null && (myAt == null || latestAt > myAt)
-                        && !latestRt.isEmpty()
-                        && !latestRt.equals(account.optString("refresh_token", ""))) {
-                    copyTokenFields(latest, account);
-                }
-                break;
+                if (latestAt == null || latestAt <= bestAt) continue;
+                if (latestRt.isEmpty() || latestRt.equals(myRt)) continue;
+                // 必须严格比调用方手里的凭证更新（myAt 为空视为最旧）
+                if (myAt != null && latestAt <= myAt) continue;
+                best = latest;
+                bestAt = latestAt;
             }
+            if (best != null) copyTokenFields(best, account);
         }
-        // 采纳后凭证已新鲜（距过期大于懒刷新阈值）就无需再请求
-        if (!isTokenStale(account)) {
+        // 惰性刷新（force=false）：采纳后凭证已新鲜（距过期大于懒刷新阈值）就无需再请求；
+        // 强制刷新（force=true，保活）：跳过该门槛，无条件换新（run_keepalive_cycle 语义）
+        if (!force && !isTokenStale(account)) {
             return account;
         }
         String rt = account.optString("refresh_token", "");

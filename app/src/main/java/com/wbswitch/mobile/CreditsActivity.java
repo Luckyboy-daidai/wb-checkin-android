@@ -182,6 +182,20 @@ public class CreditsActivity extends AppCompatActivity {
         pool.execute(() -> {
             List<JSONObject> results = new ArrayList<>();
             for (JSONObject account : accounts) {
+                // 已判死账号跳过真实查询（风控红线：不对服务端已拒绝的会话反复发
+                // 必败请求，一次积分页本会打出 3~8 个 401），合成失败行保持卡片
+                // 里的原因展示
+                if (account.optBoolean("needs_relogin", false)) {
+                    JSONObject o = new JSONObject();
+                    String reason = account.optString("needs_relogin_reason", "");
+                    if (reason.isEmpty()) reason = "账号需重新登录后才能查询积分";
+                    try {
+                        o.put("ok", false);
+                        o.put("error", reason);
+                    } catch (Exception ignored) {}
+                    results.add(o);
+                    continue;
+                }
                 results.add(Api.fetchCredits(getApplicationContext(), account));
             }
             // 用刚查到的结果刷新到期缓存：积分用掉后首页提示条/通知及时消失

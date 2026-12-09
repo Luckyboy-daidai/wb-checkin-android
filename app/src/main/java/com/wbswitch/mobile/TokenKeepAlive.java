@@ -15,6 +15,10 @@ import java.util.List;
  *
  * 设计约定：
  * - 遍历全部账号，跳过 refresh_token 为空的账号（无法刷新）；
+ * - 对每个可刷新账号走 force=true 的无条件刷新（对齐桌面版
+ *   run_keepalive_cycle 语义）：保活的目的是让官方 refresh 会话每天活动
+ *   一次，防止服务端清理闲置会话（12153 invalid_grant 强制重登录），
+ *   不能被"距过期不足 24 小时"的惰性门槛挡成空转；
  * - 每个账号的异常独立兜底，绝不向外抛异常（调用方在后台线程，崩溃会拖垮进程）；
  * - 只统计成功/失败数量，不做 UI 交互，由调用方决定是否提示。
  */
@@ -26,7 +30,10 @@ public final class TokenKeepAlive {
     private TokenKeepAlive() {}
 
     /**
-     * 执行一次 token 保活：为所有带 refresh_token 的账号刷新凭证。
+     * 执行一次 token 保活：为所有带 refresh_token 的账号无条件换新凭证。
+     * 与签到的惰性刷新（ensureFreshToken）不同，这里绕过 24 小时门槛
+     * 强制发起刷新请求（force=true），保证 expiresAt / refreshedAt 每天
+     * 真实更新、refresh 会话每天活动一次。
      *
      * @param ctx 任意 Context，内部会取 applicationContext，可安全在后台线程调用
      * @return 本次执行的统计结果，永不为 null；本方法不抛异常
@@ -65,7 +72,8 @@ public final class TokenKeepAlive {
                 continue;
             }
             try {
-                JSONObject refreshed = Checkin.refreshToken(appCtx, acc);
+                // force=true：无条件刷新（保活核心语义，见类注释）
+                JSONObject refreshed = Checkin.refreshToken(appCtx, acc, true);
                 if (refreshed != null && !refreshed.optBoolean("needs_relogin", false)) {
                     ok++;
                 } else {

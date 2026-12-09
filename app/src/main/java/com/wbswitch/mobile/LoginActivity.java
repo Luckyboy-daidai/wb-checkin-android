@@ -355,7 +355,11 @@ public class LoginActivity extends AppCompatActivity {
             put(account, "refreshExpiresAt", rtExp);
             put(account, "auth_raw", data);
             put(account, "createdAt", Api.nowMs());
-            AccountStore.upsertAccount(getApplicationContext(), account);
+            // 按 uid 去重覆盖入库（桌面版 upsert_collected_account 语义）：
+            // 重复登录同一账号覆盖旧记录，绝不产生同 uid 双账号——否则两个条目
+            // 每天各刷一次凭证，后到的会拿已被轮换的旧 refresh_token 换新，
+            // 401/12153 被误判"需重新登录"，还形成重复请求流量
+            AccountStore.upsertLoginAccount(getApplicationContext(), account);
         } catch (Exception e) {
             fail(getString(R.string.login_step_fail, String.valueOf(e)));
             return;

@@ -63,6 +63,68 @@ public final class AccountStore {
         }
     }
 
+    /**
+     * 登录入库：按 uid 去重覆盖（对照桌面版 upsert_collected_account）。
+     *
+     * 重复登录同一账号（同 uid）时覆盖已有记录而不是追加：保留原 id / createdAt /
+     * 本地展示字段（note / displayField），其余字段以本次登录为准，并清除库中
+     * 其它同 uid 条目。否则同 uid 双账号会各自参与每日保活/签到——A 刚轮换的
+     * refresh_token 被 B 拿旧的去换，服务端判定凭证无效（401/12153），账号被
+     * 误标需重新登录，还形成重复请求流量。
+     */
+    public static synchronized void upsertLoginAccount(Context ctx, JSONObject account) {
+        try {
+            List<JSONObject> accounts = loadAccounts(ctx);
+            String uid = optStr(account, "uid");
+            int matchIndex = -1;
+            if (!uid.isEmpty()) {
+                for (int i = 0; i < accounts.size(); i++) {
+                    if (uid.equals(optStr(accounts.get(i), "uid"))) {
+                        matchIndex = i;
+                        break;
+                    }
+                }
+            }
+            if (matchIndex < 0) {
+                // 新账号（或无 uid）：追加
+                accounts.add(account);
+                saveAccounts(ctx, accounts);
+                return;
+            }
+            JSONObject existing = accounts.get(matchIndex);
+            // 保留本地不变量：原 id、创建时间、展示字段
+            String existingId = optStr(existing, "id");
+            if (!existingId.isEmpty()) {
+                try { account.put("id", existingId); } catch (Exception ignored) {}
+            }
+            if (existing.has("createdAt")) {
+                try { account.put("createdAt", existing.opt("createdAt")); } catch (Exception ignored) {}
+            }
+            for (String key : new String[]{"note", "displayField"}) {
+                if (!account.has(key) && existing.has(key)) {
+                    try { account.put(key, existing.opt(key)); } catch (Exception ignored) {}
+                }
+            }
+            // 命中位整体覆盖；其余同 uid 条目（历史重复）一并清除
+            List<JSONObject> out = new ArrayList<>();
+            for (int i = 0; i < accounts.size(); i++) {
+                if (i == matchIndex) {
+                    out.add(account);
+                } else if (!uid.equals(optStr(accounts.get(i), "uid"))) {
+                    out.add(accounts.get(i));
+                }
+            }
+            saveAccounts(ctx, out);
+        } catch (Exception e) {
+            throw new RuntimeException("保存账号失败: " + e.getMessage(), e);
+        }
+    }
+
+    /** JSON null 安全的字符串读取：值为 null 时返回空串（optString 对 null 返回 "null"）。 */
+    private static String optStr(JSONObject o, String key) {
+        return o.isNull(key) ? "" : o.optString(key, "");
+    }
+
     public static synchronized void deleteAccount(Context ctx, String id) {
         try {
             List<JSONObject> accounts = loadAccounts(ctx);
@@ -117,11 +179,11 @@ public final class AccountStore {
                 skipped++;
                 continue;
             }
-            String uid = item.optString("uid", "");
+            String uid = optStr(item, "uid");
             boolean merged = false;
             if (!uid.isEmpty()) {
                 for (int j = 0; j < accounts.size(); j++) {
-                    if (uid.equals(accounts.get(j).optString("uid", ""))) {
+                    if (uid.equals(optStr(accounts.get(j), "uid"))) {
                         JSONObject replaced = mergeImportRecord(accounts.get(j), item);
                         accounts.set(j, replaced);
                         imported++;
@@ -132,7 +194,7 @@ public final class AccountStore {
                 }
             }
             if (!merged) {
-                if (item.optString("id", "").isEmpty()) {
+                if (optStr(item, "id").isEmpty()) {
                     try { item.put("id", newId()); } catch (Exception ignored) {}
                 }
                 accounts.add(item);
@@ -159,8 +221,8 @@ public final class AccountStore {
                 String key = it.next();
                 copy.put(key, imported.opt(key));
             }
-            if (copy.optString("id", "").isEmpty()) {
-                copy.put("id", local.optString("id", newId()));
+            if (optStr(copy, "id").isEmpty()) {
+                try { copy.put("id", optStr(local, "id").isEmpty() ? newId() : optStr(local, "id")); } catch (Exception ignored) {}
             }
         } catch (Exception ignored) {}
         return copy;
